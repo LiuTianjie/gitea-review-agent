@@ -176,6 +176,7 @@ func (s *fakeStore) FinishRunningJobDetailed(context.Context, int64, model.JobFi
 }
 func (s *fakeStore) RerunJob(context.Context, int64) (*model.Job, error)         { return nil, nil }
 func (s *fakeStore) CancelPendingJob(context.Context, int64) (*model.Job, error) { return nil, nil }
+func (s *fakeStore) CancelRunningJob(context.Context, int64) (*model.Job, error) { return nil, nil }
 func (s *fakeStore) RecoverRunning(context.Context) error                        { return nil }
 func (s *fakeStore) AppendJobLog(context.Context, int64, string, string) error   { return nil }
 func (s *fakeStore) ListJobs(context.Context, int, int) ([]model.JobView, error) { return nil, nil }
