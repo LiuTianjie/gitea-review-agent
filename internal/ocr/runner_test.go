@@ -2,6 +2,8 @@ package ocr
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,5 +88,55 @@ func TestStatusUsesConfiguredBinaryAndEndpoint(t *testing.T) {
 	}
 	if !strings.Contains(status, "已安装") {
 		t.Fatalf("status = %q", status)
+	}
+}
+
+func TestReadCCSwitchProviderSupportsCodexCredentialShapes(t *testing.T) {
+	tests := []struct {
+		name     string
+		settings map[string]any
+		want     string
+	}{
+		{name: "auth", settings: map[string]any{
+			"base_url": "https://relay.example/v1",
+			"auth":     map[string]string{"OPENAI_API_KEY": "auth-token"},
+		}, want: "auth-token"},
+		{name: "env", settings: map[string]any{
+			"base_url": "https://relay.example/v1",
+			"env":      map[string]string{"OPENAI_API_KEY": "env-token"},
+		}, want: "env-token"},
+		{name: "experimental bearer", settings: map[string]any{
+			"config": "model = \"gpt-test\"\nexperimental_bearer_token = \"bearer-token\"\nbase_url = \"https://relay.example/v1\"",
+		}, want: "bearer-token"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			db, err := sql.Open("sqlite", filepath.Join(dir, "cc-switch.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`CREATE TABLE providers (id TEXT, app_type TEXT, settings_config TEXT, is_current BOOLEAN)`); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(tt.settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO providers (id, app_type, settings_config, is_current) VALUES ('relay', 'codex', ?, 1)`, string(raw)); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readCCSwitchProvider(context.Background(), dir, "relay")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.token != tt.want {
+				t.Fatalf("token = %q, want %q", got.token, tt.want)
+			}
+		})
 	}
 }

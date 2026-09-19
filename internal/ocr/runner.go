@@ -484,6 +484,21 @@ func readCCSwitchProvider(ctx context.Context, dir, providerID string) (endpoint
 			break
 		}
 	}
+	// cc-switch's Codex provider schema keeps credentials in the same shapes
+	// used by its generated Codex config: auth.OPENAI_API_KEY (current),
+	// env.OPENAI_API_KEY (legacy), or an experimental bearer token embedded in
+	// the provider's TOML. Keep all of these compatible without logging them.
+	for _, container := range []string{"auth", "env"} {
+		var nested map[string]json.RawMessage
+		if v := fields[container]; len(v) == 0 || json.Unmarshal(v, &nested) != nil {
+			continue
+		}
+		var value string
+		if v := nested["OPENAI_API_KEY"]; len(v) > 0 && json.Unmarshal(v, &value) == nil && strings.TrimSpace(value) != "" {
+			ep.token = strings.TrimSpace(value)
+			break
+		}
+	}
 	var configText string
 	if v := fields["config"]; len(v) > 0 {
 		_ = json.Unmarshal(v, &configText)
@@ -499,7 +514,28 @@ func readCCSwitchProvider(ctx context.Context, dir, providerID string) (endpoint
 			}
 		}
 	}
+	if ep.token == "" {
+		ep.token = experimentalBearerToken(configText)
+	}
 	return ep, nil
+}
+
+func experimentalBearerToken(configText string) string {
+	for _, rawLine := range strings.Split(configText, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		value, ok := strings.CutPrefix(line, "experimental_bearer_token =")
+		if !ok {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), `"`)
+		if value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func authFileToken(home string) string {
