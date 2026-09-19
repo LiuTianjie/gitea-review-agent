@@ -1,0 +1,3 @@
+OpenCodeReview is distributed by Alibaba under the Apache License, Version 2.0.
+The pinned runtime binary is downloaded from the v1.12.6 GitHub release with a
+SHA-256 checksum verified in the production Dockerfile.

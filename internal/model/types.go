@@ -692,6 +692,10 @@ type CodexInput struct {
 	BaseRef   string
 	SessionID string // empty = new review; set = resume an existing thread
 	Note      string // optional extra context (e.g. "head moved A->B, note what's fixed")
+	// PriorFindings is supplied to review engines that do not share the legacy
+	// Codex session format. It lets them report which persisted findings are no
+	// longer present after a fresh, bounded review.
+	PriorFindings []StoredFinding
 }
 
 // Reviewer invokes a code-review agent in headless mode.

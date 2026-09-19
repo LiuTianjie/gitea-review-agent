@@ -23,6 +23,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" \
 FROM debian:bookworm-slim AS runtime
 ARG CC_SWITCH_VERSION=5.8.6
 ARG CODEX_CLI_VERSION=0.142.5
+ARG OCR_VERSION=1.12.6
 
 # git: gitcache mirrors/worktrees. node: runs the codex CLI. ca-certs+curl: TLS + healthcheck.
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -43,6 +44,17 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && tar -xzf /tmp/cc-switch.tar.gz -C /tmp \
     && install -m 0755 /tmp/cc-switch /usr/local/bin/cc-switch \
     && rm -f /tmp/cc-switch.tar.gz /tmp/cc-switch \
+    # OpenCodeReview is pinned by release and checksum. It owns bounded file
+    # selection/grouping; the service adapter keeps Gitea and runtime config.
+    && case "$(dpkg --print-architecture)" in \
+        amd64) ocr_arch="amd64"; ocr_sha256="ead086f239e650a30dca133c7dc5731d903ef0c8c473c190f7735366d13beb03" ;; \
+        arm64) ocr_arch="arm64"; ocr_sha256="944caa2fdd08c58cbfb15a06cdc95ba252594b09597442f6f763bdb47e48dc56" ;; \
+        *) echo "unsupported arch for OpenCodeReview: $(dpkg --print-architecture)" >&2; exit 1 ;; \
+      esac \
+    && curl -fsSL -o /tmp/opencodereview "https://github.com/alibaba/open-code-review/releases/download/v${OCR_VERSION}/opencodereview-linux-${ocr_arch}" \
+    && echo "${ocr_sha256}  /tmp/opencodereview" | sha256sum -c - \
+    && install -m 0755 /tmp/opencodereview /usr/local/bin/opencodereview \
+    && rm -f /tmp/opencodereview \
     && apt-get purge -y gnupg && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
 

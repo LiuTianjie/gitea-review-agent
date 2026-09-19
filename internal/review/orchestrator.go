@@ -574,6 +574,11 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 	}
 
 	in := model.CodexInput{Worktree: worktree, BaseRef: ev.BaseRef}
+	// OpenCodeReview intentionally starts bounded sub-reviews instead of
+	// resuming the legacy Codex transcript. Pass the persisted findings
+	// explicitly so the adapter can mark issues that disappeared from a
+	// complete re-review as resolved.
+	in.PriorFindings = priorOpen
 	if isUpdate && sessionID != "" {
 		in.SessionID = sessionID
 		in.Note = fmt.Sprintf("PR head 已从 %s 更新到 %s。请基于 %s 重新审查当前 diff，并在摘要中说明之前报告的问题哪些已经修复。", shortSHA(prevHead), shortSHA(ev.HeadSHA), ev.BaseRef)

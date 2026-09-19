@@ -23,6 +23,7 @@ import (
 	"github.com/turning4th/codex-gitea/internal/gitea"
 	"github.com/turning4th/codex-gitea/internal/incident"
 	"github.com/turning4th/codex-gitea/internal/model"
+	"github.com/turning4th/codex-gitea/internal/ocr"
 	"github.com/turning4th/codex-gitea/internal/queue"
 	"github.com/turning4th/codex-gitea/internal/review"
 	"github.com/turning4th/codex-gitea/internal/store"
@@ -274,10 +275,14 @@ func buildReviewers(cfg *config.Config) []model.Reviewer {
 		return nil
 	}
 	codexOpts := codex.Options{
-		CodexHome:          cfg.CodexHome,
-		Model:              cfg.Model,
-		ReasoningEffort:    cfg.CodexReasoningEffort,
-		BaseURL:            codexBaseURLForDirectMode(cfg),
+		CodexHome:       cfg.CodexHome,
+		Model:           cfg.Model,
+		ReasoningEffort: cfg.CodexReasoningEffort,
+		// OCR speaks the provider HTTP API directly. In cc-switch mode the
+		// console Base URL is still the source of truth even when no provider id
+		// is pinned; the legacy Codex runner uses the same value to generate its
+		// runtime config.
+		BaseURL:            cfg.CodexBaseURL,
 		APIKey:             codexAPIKeyForMode(cfg),
 		CCSwitchConfigDir:  cfg.CCSwitchConfigDir,
 		CCSwitchBaseURL:    cfg.CodexBaseURL,
@@ -286,7 +291,22 @@ func buildReviewers(cfg *config.Config) []model.Reviewer {
 		SandboxMode:        cfg.CodexSandbox,
 		Timeout:            cfg.Timeout,
 	}
-	reviewers := []model.Reviewer{codex.New(codexOpts)}
+	// OpenCodeReview is the default PR review engine. Keep a legacy Codex
+	// runner as the text/chat fallback and for incident analysis; the existing
+	// model, endpoint, API key, cc-switch directory, timeout and console
+	// settings still feed both paths.
+	legacyCodex := codex.New(codexOpts)
+	reviewers := []model.Reviewer{ocr.New(ocr.Options{
+		Model:              cfg.Model,
+		BaseURL:            codexBaseURLForDirectMode(cfg),
+		APIKey:             codexAPIKeyForMode(cfg),
+		CodexHome:          cfg.CodexHome,
+		CCSwitchConfigDir:  cfg.CCSwitchConfigDir,
+		CCSwitchProviderID: codexProviderForMode(cfg),
+		Timeout:            cfg.Timeout,
+		Concurrency:        cfg.Concurrency,
+		FallbackTextRunner: legacyCodex,
+	})}
 	if cfg.ClaudeEnabled {
 		reviewers = append(reviewers, claude.New(claude.Options{
 			Model:             cfg.ClaudeModel,

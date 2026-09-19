@@ -89,8 +89,13 @@ existing alert action
 
 ## Reviewer backends
 
-Codex is the default reviewer. Claude Code and MiniMax-compatible reviewers are
-optional and keep their own reviewer identity, sessions, logs, and PR comments.
+OpenCodeReview is the default PR reviewer. It keeps the existing Codex model,
+Base URL, API key, cc-switch, queue, Gitea, session, and comment configuration,
+but replaces the single long Codex review with bounded file selection, related
+file grouping, isolated subtasks, and explicit coverage reporting. Claude Code
+and MiniMax-compatible reviewers are optional and keep their own reviewer
+identity, sessions, logs, and PR comments. The legacy Codex runner remains
+available for `/review` conversational answers and alert analysis.
 
 Codex authentication defaults to `ccswitch`. The `/admin` console is the primary
 configuration surface: set the Codex Base URL, API Key, model, and reasoning
