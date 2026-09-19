@@ -28,9 +28,10 @@ type Queue struct {
 
 	wake chan struct{}
 
-	mu       sync.Mutex
-	keyLocks map[string]*sync.Mutex // per-PR serialization
-	cancels  map[string]*cancelEntry
+	mu          sync.Mutex
+	keyLocks    map[string]*sync.Mutex // per-PR serialization
+	cancels     map[string]*cancelEntry
+	cancelsByID map[int64]*cancelEntry
 }
 
 // cancelEntry wraps a cancel func so in-flight runs can be identified by
@@ -54,6 +55,7 @@ func New(store model.Store, proc Processor, workers int, logger *log.Logger) *Qu
 		wake:        make(chan struct{}, 1),
 		keyLocks:    map[string]*sync.Mutex{},
 		cancels:     map[string]*cancelEntry{},
+		cancelsByID: map[int64]*cancelEntry{},
 	}
 }
 
@@ -87,6 +89,17 @@ func (q *Queue) CancelInFlight(pr model.PRRef) {
 	if entry, ok := q.cancels[pr.Key()]; ok {
 		entry.cancel()
 	}
+}
+
+// CancelJob cancels a specific running job and reports whether it was found.
+func (q *Queue) CancelJob(id int64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	entry, ok := q.cancelsByID[id]
+	if ok {
+		entry.cancel()
+	}
+	return ok
 }
 
 func (q *Queue) keyLock(key string) *sync.Mutex {
@@ -156,11 +169,15 @@ func (q *Queue) run(parent context.Context, job *model.Job) {
 	entry := &cancelEntry{cancel: cancel}
 	q.mu.Lock()
 	q.cancels[key] = entry
+	q.cancelsByID[job.ID] = entry
 	q.mu.Unlock()
 	defer func() {
 		q.mu.Lock()
 		if q.cancels[key] == entry {
 			delete(q.cancels, key)
+		}
+		if q.cancelsByID[job.ID] == entry {
+			delete(q.cancelsByID, job.ID)
 		}
 		q.mu.Unlock()
 		cancel()

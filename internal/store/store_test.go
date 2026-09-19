@@ -300,6 +300,33 @@ func TestCancelPendingJobRejectsRunning(t *testing.T) {
 	}
 }
 
+func TestCancelRunningJob(t *testing.T) {
+	st := newTestStore(t)
+	ctx := context.Background()
+	job, _, err := st.EnqueueJob(ctx, sampleEvent("d-cancel-running-now"))
+	if err != nil {
+		t.Fatalf("enqueue: %v", err)
+	}
+	claimed, err := st.ClaimJob(ctx)
+	if err != nil || claimed == nil || claimed.ID != job.ID {
+		t.Fatalf("claim: %+v err=%v", claimed, err)
+	}
+	canceled, err := st.CancelRunningJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("CancelRunningJob: %v", err)
+	}
+	if canceled.Status != model.JobCanceled || canceled.FinishedAt == nil {
+		t.Fatalf("canceled=%+v", canceled)
+	}
+	detail, err := st.GetJobView(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("GetJobView: %v", err)
+	}
+	if detail.LogCount != 1 || detail.Logs[0].Message != "canceled running job" {
+		t.Fatalf("logs=%+v", detail.Logs)
+	}
+}
+
 func TestFinishRunningJobDetailedDoesNotOverwriteSuperseded(t *testing.T) {
 	st := newTestStore(t)
 	ctx := context.Background()

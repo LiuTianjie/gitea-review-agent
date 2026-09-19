@@ -68,6 +68,7 @@ const (
 )
 
 var ErrJobNotPending = errors.New("job is not pending")
+var ErrJobNotRunning = errors.New("job is not running")
 
 // ErrorType classifies failed work so the console can distinguish retryable
 // provider/network problems from configuration or auth issues.
@@ -629,6 +630,7 @@ type Store interface {
 	FinishRunningJobDetailed(ctx context.Context, id int64, finish JobFinish) (bool, error)
 	RerunJob(ctx context.Context, id int64) (*Job, error)
 	CancelPendingJob(ctx context.Context, id int64) (*Job, error)
+	CancelRunningJob(ctx context.Context, id int64) (*Job, error)
 	RecoverRunning(ctx context.Context) error // running -> pending on boot
 	AppendJobLog(ctx context.Context, jobID int64, stage, message string) error
 	ListJobs(ctx context.Context, limit, offset int) ([]JobView, error)

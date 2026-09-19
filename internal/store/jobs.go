@@ -246,6 +246,36 @@ func (s *Store) CancelPendingJob(ctx context.Context, id int64) (*model.Job, err
 	return scanJob(ctx, s.db, id)
 }
 
+// CancelRunningJob marks an in-flight job canceled. The queue cancellation
+// hook stops the worker context; this prevents a late result from publishing.
+func (s *Store) CancelRunningJob(ctx context.Context, id int64) (*model.Job, error) {
+	now := nowRFC3339()
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE jobs SET status=?, error='', error_type='', retryable=0, next_attempt_at='', finished_at=?
+		 WHERE id=? AND status=?`, string(model.JobCanceled), now, id, string(model.JobRunning))
+	if err != nil {
+		return nil, fmt.Errorf("cancel running job: %w", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("cancel running job rows affected: %w", err)
+	}
+	if affected == 0 {
+		job, err := scanJob(ctx, s.db, id)
+		if err != nil {
+			return nil, err
+		}
+		if job.Status != model.JobRunning {
+			return nil, model.ErrJobNotRunning
+		}
+		return nil, fmt.Errorf("cancel running job: no rows updated")
+	}
+	if err := s.AppendJobLog(ctx, id, "admin", "canceled running job"); err != nil {
+		return nil, err
+	}
+	return scanJob(ctx, s.db, id)
+}
+
 // AppendJobLog adds a progress entry visible in the admin console.
 func (s *Store) AppendJobLog(ctx context.Context, jobID int64, stage, message string) error {
 	_, err := s.db.ExecContext(ctx,
