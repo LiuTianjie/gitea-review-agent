@@ -298,7 +298,7 @@ func buildReviewers(cfg *config.Config) []model.Reviewer {
 	legacyCodex := codex.New(codexOpts)
 	reviewers := []model.Reviewer{ocr.New(ocr.Options{
 		Model:              cfg.Model,
-		BaseURL:            codexBaseURLForDirectMode(cfg),
+		BaseURL:            cfg.CodexBaseURL,
 		APIKey:             codexAPIKeyForMode(cfg),
 		CodexHome:          cfg.CodexHome,
 		CCSwitchConfigDir:  cfg.CCSwitchConfigDir,
