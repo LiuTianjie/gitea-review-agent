@@ -120,9 +120,8 @@ func New(opts Options) *Runner {
 
 func (r *Runner) Name() string { return "codex" }
 
-// Review runs a fresh bounded OCR review, or resumes an OCR session created by
-// this adapter. Legacy Codex session ids are intentionally ignored because
-// their transcript format is not understood by OpenCodeReview.
+// Review runs a fresh bounded OCR review. Worktrees are disposable, so prior
+// session IDs are metadata only; the orchestrator supplies persisted findings.
 func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.ReviewResult, error) {
 	if strings.TrimSpace(in.Worktree) == "" {
 		return nil, errors.New("open-code-review: empty worktree")
@@ -174,9 +173,6 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 	if backgroundPath != "" {
 		args = append(args, "--background-file", backgroundPath)
 	}
-	if strings.HasPrefix(strings.TrimSpace(in.SessionID), "ocr:") {
-		args = append(args, "--resume", strings.TrimPrefix(strings.TrimSpace(in.SessionID), "ocr:"))
-	}
 
 	stdout, stderr, runErr := r.run(ctx, in.Worktree, args, endpoint)
 	data, readErr := os.ReadFile(outPath)
@@ -200,9 +196,6 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 	}
 	if payload.SessionID != "" {
 		result.SessionID = "ocr:" + payload.SessionID
-	}
-	if result.SessionID == "" && strings.HasPrefix(in.SessionID, "ocr:") {
-		result.SessionID = in.SessionID
 	}
 	if warning := coverageWarning(payload); warning != "" {
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n" + warning)

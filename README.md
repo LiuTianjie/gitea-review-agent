@@ -97,6 +97,10 @@ and MiniMax-compatible reviewers are optional and keep their own reviewer
 identity, sessions, logs, and PR comments. The legacy Codex runner remains
 available for `/review` conversational answers and alert analysis.
 
+Each PR review starts a fresh OCR session. Previous session IDs are metadata,
+not resume handles: OCR resume requires identical input and cannot follow PR
+updates. Persisted findings and discussion remain available as review context.
+
 Review background files stay within OpenCodeReview's 8,000-character limit.
 When context is large, repository documents are passed as file references and
 the reviewer uses its own diff inventory. If discussion/history still needs
