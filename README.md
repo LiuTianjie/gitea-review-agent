@@ -113,8 +113,14 @@ Review background files stay within OpenCodeReview's 8,000-character limit.
 When context is large, repository documents are passed as file references and
 the reviewer uses its own diff inventory. If discussion/history still needs
 excerpts, the report says so and historical findings are not automatically
-closed. The default aggregate review budget is 800,000 tokens; partial reviews
-list failed files and their failure categories (for example, `budget`).
+closed. The default aggregate review budget is 4,000,000 input + output tokens across
+all model calls, with a 100,000-token per-group prompt ceiling. Repeated context
+and cached input still consume the aggregate token budget; this is not a billing
+estimate. In-flight calls can exceed the aggregate limit before the next check.
+Partial reviews list failed files and their failure categories (for example,
+`budget`). A failed manifest with no usable comments, or failures with no completed or
+reused coverage and no usable comments, fails the job instead of publishing a clean
+zero-finding review.
 
 Codex authentication defaults to `ccswitch`. The `/admin` console is the primary
 configuration surface: set the Codex Base URL, API Key, model, and reasoning

@@ -26,7 +26,7 @@ import (
 const (
 	defaultBinary          = "opencodereview"
 	defaultMaxTokens       = 100000
-	defaultMaxTokenBudget  = 800000
+	defaultMaxTokenBudget  = 4000000
 	defaultConcurrency     = 4
 	defaultTaskTimeoutMins = 15
 )
@@ -190,6 +190,14 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 		return nil, fmt.Errorf("open-code-review: parse JSON: %w (stderr: %s)", err, trimOutput(stderr, stdout))
 	}
 	result := convertResult(payload, in.PriorFindings)
+	// A valid JSON manifest is not evidence that the review succeeded. OCR
+	// emits one even when every selected item failed (for example on budget).
+	if payload.Manifest != nil && len(result.Findings) == 0 {
+		c := payload.Manifest.Coverage
+		if payload.Manifest.TerminalState == "failed" || (len(c.Failed) > 0 && len(c.Completed)+len(c.Reused) == 0) {
+			return nil, fmt.Errorf("open-code-review: review failed with no completed coverage: %s\n%s", payload.Message, coverageWarning(payload))
+		}
+	}
 	if backgroundExcerpted {
 		result.ResolvedFingerprints = nil
 		result.Summary = strings.TrimSpace(result.Summary + "\n\n背景上下文超过 8000 字符，已使用首尾节选；本次不自动关闭历史问题。")
