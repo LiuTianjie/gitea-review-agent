@@ -97,6 +97,13 @@ and MiniMax-compatible reviewers are optional and keep their own reviewer
 identity, sessions, logs, and PR comments. The legacy Codex runner remains
 available for `/review` conversational answers and alert analysis.
 
+Review background files stay within OpenCodeReview's 8,000-character limit.
+When context is large, repository documents are passed as file references and
+the reviewer uses its own diff inventory. If discussion/history still needs
+excerpts, the report says so and historical findings are not automatically
+closed. The default aggregate review budget is 800,000 tokens; partial reviews
+list failed files and their failure categories (for example, `budget`).
+
 Codex authentication defaults to `ccswitch`. The `/admin` console is the primary
 configuration surface: set the Codex Base URL, API Key, model, and reasoning
 effort there. A cc-switch provider id is optional; use it only when you already

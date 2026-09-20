@@ -26,7 +26,7 @@ import (
 const (
 	defaultBinary          = "opencodereview"
 	defaultMaxTokens       = 100000
-	defaultMaxTokenBudget  = 400000
+	defaultMaxTokenBudget  = 800000
 	defaultConcurrency     = 4
 	defaultTaskTimeoutMins = 15
 )
@@ -141,15 +141,15 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 	defer os.Remove(outPath)
 
 	backgroundPath := ""
-	if note := strings.TrimSpace(in.Note); note != "" {
+	background, backgroundExcerpted := reviewBackground(in.Note)
+	if background != "" {
 		f, createErr := os.CreateTemp("", "ocr-background-*.md")
 		if createErr != nil {
 			return nil, fmt.Errorf("open-code-review: create background: %w", createErr)
 		}
 		backgroundPath = f.Name()
 		defer os.Remove(backgroundPath)
-		content := "请使用简体中文输出所有 review comment、标题和说明。\n\n" + note
-		if _, writeErr := f.WriteString(content); writeErr != nil {
+		if _, writeErr := f.WriteString(background); writeErr != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("open-code-review: write background: %w", writeErr)
 		}
@@ -188,9 +188,16 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 	}
 	var payload ocrOutput
 	if err := json.Unmarshal(data, &payload); err != nil {
+		if runErr != nil {
+			return nil, fmt.Errorf("open-code-review failed: %w: %s", runErr, trimOutput(stderr, stdout))
+		}
 		return nil, fmt.Errorf("open-code-review: parse JSON: %w (stderr: %s)", err, trimOutput(stderr, stdout))
 	}
 	result := convertResult(payload, in.PriorFindings)
+	if backgroundExcerpted {
+		result.ResolvedFingerprints = nil
+		result.Summary = strings.TrimSpace(result.Summary + "\n\n背景上下文超过 8000 字符，已使用首尾节选；本次不自动关闭历史问题。")
+	}
 	if payload.SessionID != "" {
 		result.SessionID = "ocr:" + payload.SessionID
 	}
@@ -367,7 +374,8 @@ type ocrCoverage struct {
 }
 
 type ocrCoverageItem struct {
-	Path string `json:"path"`
+	Path           string `json:"path"`
+	Classification string `json:"classification"`
 }
 
 func convertResult(payload ocrOutput, prior []model.StoredFinding) *model.ReviewResult {
@@ -432,9 +440,13 @@ func coverageWarning(p ocrOutput) string {
 	if coverageComplete(p.Manifest) {
 		return ""
 	}
-	return fmt.Sprintf("OpenCodeReview 仅完成部分文件审查：已选 %d，完成 %d，失败 %d，跳过 %d；请勿将本次结果视为全量通过。",
+	warning := fmt.Sprintf("OpenCodeReview 仅完成部分文件审查：已选 %d，完成 %d，失败 %d，跳过 %d；请勿将本次结果视为全量通过。",
 		len(p.Manifest.Coverage.Selected), len(p.Manifest.Coverage.Completed)+len(p.Manifest.Coverage.Reused),
 		len(p.Manifest.Coverage.Failed), len(p.Manifest.Coverage.Waived))
+	for _, item := range p.Manifest.Coverage.Failed {
+		warning += fmt.Sprintf("\n- %s：%s", item.Path, firstNonEmpty(item.Classification, "unknown"))
+	}
+	return warning
 }
 
 func sameFindingPresent(old model.Finding, current []model.Finding) bool {
