@@ -100,6 +100,14 @@ available for `/review` conversational answers and alert analysis.
 Each PR review starts a fresh OCR session. Previous session IDs are metadata,
 not resume handles: OCR resume requires identical input and cannot follow PR
 updates. Persisted findings and discussion remain available as review context.
+Only issues confirmed by the current OCR run are published and counted toward
+its blocking verdict. Unverified historical findings remain stored, with a
+pending count in the summary, but are not copied into new review comments.
+A previous issue can be closed when its path was fully reviewed and the issue
+was not reported again, even if other files failed. Failed, waived, unselected,
+or context-excerpted history is not automatically marked fixed. Literal repeat
+comments on the same location are collapsed; the review instructions also
+require one report per root cause and evidence from current code/call paths.
 
 Review background files stay within OpenCodeReview's 8,000-character limit.
 When context is large, repository documents are passed as file references and

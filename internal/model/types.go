@@ -198,6 +198,11 @@ type ReviewResult struct {
 	Findings             []Finding `json:"findings"`
 	ResolvedFingerprints []string  `json:"resolved_fingerprints"`
 
+	// CurrentFindingsOnly is set by adapters that independently review the current
+	// input. Unverified historical findings must not be republished or block it.
+	// It is trusted adapter metadata, never an LLM-controlled JSON field.
+	CurrentFindingsOnly bool `json:"-"`
+
 	// SessionID is the codex thread_id (from thread.started), filled by the runner.
 	SessionID string `json:"-"`
 }

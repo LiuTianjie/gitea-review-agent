@@ -372,7 +372,7 @@ type ocrCoverageItem struct {
 }
 
 func convertResult(payload ocrOutput, prior []model.StoredFinding) *model.ReviewResult {
-	result := &model.ReviewResult{Summary: strings.TrimSpace(payload.Message), OverallSeverity: model.Severity("none")}
+	result := &model.ReviewResult{Summary: strings.TrimSpace(payload.Message), OverallSeverity: model.Severity("none"), CurrentFindingsOnly: true}
 	if result.Summary == "" {
 		result.Summary = "OpenCodeReview 完成审查。"
 	}
@@ -398,19 +398,11 @@ func convertResult(payload ocrOutput, prior []model.StoredFinding) *model.Review
 			result.OverallSeverity = severity
 		}
 	}
-	if payload.Manifest != nil && coverageComplete(payload.Manifest) {
-		current := make([]model.Finding, len(result.Findings))
-		copy(current, result.Findings)
-		for _, old := range prior {
-			if !sameFindingPresent(old.Finding, current) {
-				fp := strings.TrimSpace(old.Fingerprint)
-				if fp == "" {
-					fp = old.Finding.Fingerprint()
-				}
-				result.ResolvedFingerprints = append(result.ResolvedFingerprints, fp)
-			}
-		}
-	}
+	result.Findings = deduplicateComments(result.Findings)
+	// A failure elsewhere must not keep repaired findings on a fully reviewed
+	// file open. Unselected, failed and waived paths remain unverified.
+	result.ResolvedFingerprints = resolvedPriorFindings(payload.Manifest, prior, result.Findings)
+
 	sortFindings(result.Findings)
 	return result
 }
@@ -444,7 +436,7 @@ func coverageWarning(p ocrOutput) string {
 
 func sameFindingPresent(old model.Finding, current []model.Finding) bool {
 	for _, now := range current {
-		if filepath.Clean(now.Path) == filepath.Clean(old.Path) && now.Line > 0 && old.Line > 0 && abs(now.Line-old.Line) <= 3 {
+		if filepath.Clean(now.Path) == filepath.Clean(old.Path) && strings.TrimSpace(now.Title) == strings.TrimSpace(old.Title) {
 			return true
 		}
 	}

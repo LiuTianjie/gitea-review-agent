@@ -596,7 +596,7 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 		}
 		return fmt.Errorf("%s review: %w", agent, err)
 	}
-	result.Findings = carryForwardFindings(result.Findings, priorOpen, result.ResolvedFingerprints, agent)
+	reconcilePublishedFindings(result, priorOpen, agent)
 	result.OverallSeverity = highestSeverity(result.Findings, result.OverallSeverity)
 	o.jobLog(ctx, jobID, agent, fmt.Sprintf("review finished: %d findings, session=%s", len(result.Findings), result.SessionID))
 
@@ -909,7 +909,7 @@ func appendPriorFindingsNote(note string, prior []model.StoredFinding) string {
 	}
 	out.WriteString("以下是此前仍处于 open 状态的问题，请逐条复核：\n")
 	out.Write(b)
-	out.WriteString("\n\n如果某个历史问题仍然存在，或你无法从当前代码明确确认已经修复，请把它继续放入 findings。只有在确认已经修复时，才从 findings 中省略，并把对应 fingerprint 放入 resolved_fingerprints。")
+	out.WriteString("\n\n历史问题只是待核实线索，不是当前缺陷的证据。只有基于当前提交的源码、调用链和实际触发条件重新确认仍存在的问题，才能放入 findings；已经修复或无法核实的问题不得照抄为缺陷。确认已修复时，将对应 fingerprint 放入 resolved_fingerprints；无法核实时不要声明已修复。相同根因只报告一次，不要把同一修复涉及的函数、调用点和生成文件重复计数。")
 	return out.String()
 }
 
@@ -1084,7 +1084,11 @@ func buildSummary(agent string, r *model.ReviewResult, unmapped []model.Finding)
 	b.WriteString("## ")
 	b.WriteString(reviewerDisplayName(agent))
 	b.WriteString(" 审查\n\n")
-	writeFindingsOverview(&b, r.Findings)
+	if r.CurrentFindingsOnly && len(r.Findings) == 0 {
+		b.WriteString("### 本轮确认的问题\n\n本轮未确认需要处理的问题；审查覆盖及历史复核状态见下方总结。\n")
+	} else {
+		writeFindingsOverview(&b, r.Findings)
+	}
 	if strings.TrimSpace(r.Summary) != "" {
 		b.WriteString("\n### 总结\n\n")
 		b.WriteString(strings.TrimSpace(r.Summary))

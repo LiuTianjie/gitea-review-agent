@@ -8,7 +8,8 @@ import (
 // OpenCodeReview v1.12.6 limits sanitized background files to 8000 runes.
 // Count the language instruction too, and never split a UTF-8 character.
 const backgroundMaxRunes = 8000
-const backgroundLanguage = "请使用简体中文输出所有 review comment、标题和说明。\n\n"
+const backgroundLanguage = "请使用简体中文输出所有 review comment、标题和说明。\n" +
+	"审查准则：只报告当前变更引入且可由源码和调用链证实的实际缺陷；核对现有修复、清理路径、业务协议和相关测试。历史评论仅为待核实线索，无法核实不等于仍然存在，不要照抄。不要将风格偏好、假设性风险或未检查的下游行为判为故障。同一根因只报告一次，严重性须匹配实际触发条件和影响范围。\n\n"
 const backgroundExcerptMarker = "\n\n[背景过长，以下内容为首尾节选，中间部分已省略。请读取当前版本的仓库规则和相关源码；不要把未核实的历史问题视为已修复。]\n\n"
 
 // reviewBackground first replaces duplicated repository documents and diff
