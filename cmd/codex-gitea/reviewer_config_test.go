@@ -15,7 +15,7 @@ import (
 
 // Exercise the service's actual reviewer wiring, including the child process
 // environment. The production default cc-switch provider has no Base URL.
-func TestOCRReviewUsesConsoleEndpointInCCSwitchMode(t *testing.T) {
+func TestNativeReviewUsesConsoleEndpointInCCSwitchMode(t *testing.T) {
 	for _, tc := range []struct {
 		name, consoleURL, providerConfig, wantURL string
 	}{
@@ -30,29 +30,39 @@ func TestOCRReviewUsesConsoleEndpointInCCSwitchMode(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
-			if _, err := db.Exec(`CREATE TABLE providers(id TEXT, app_type TEXT, is_current INTEGER, settings_config TEXT)`); err != nil {
+			if _, err := db.Exec(`CREATE TABLE providers(id TEXT, app_type TEXT, is_current INTEGER, name TEXT, settings_config TEXT)`); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := db.Exec(`INSERT INTO providers VALUES('default','codex',1,json_object('config',?))`, tc.providerConfig); err != nil {
+			if _, err := db.Exec(`INSERT INTO providers VALUES('default','codex',1,'Default',json_object('config',?))`, tc.providerConfig); err != nil {
 				t.Fatal(err)
 			}
-			bin := filepath.Join(dir, "ocr-stub.sh")
+			bin := filepath.Join(dir, "codex-stub.sh")
 			log := filepath.Join(dir, "endpoint.log")
 			script := `#!/bin/sh
-printf '%s\n' "$OCR_LLM_URL" "$OCR_LLM_TOKEN" "$OCR_LLM_MODEL" > "$OCR_CONFIG_TEST_LOG"
+cat >/dev/null
+{
+ cat "$CODEX_HOME/config.toml"
+ printf '%s\n' "$CODEX_API_KEY" "$@"
+} > "$NATIVE_CONFIG_TEST_LOG"
 out=""
 prev=""
 for arg in "$@"; do
-  if [ "$prev" = "--output" ]; then out="$arg"; fi
+  if [ "$prev" = "-o" ]; then out="$arg"; fi
   prev="$arg"
 done
-printf '%s\n' '{"status":"success","message":"review completed","comments":[],"manifest":{"terminal_state":"complete","coverage":{"selected":[],"completed":[],"reused":[],"failed":[],"waived":[]}}}' > "$out"
+printf '%s\n' '{"summary":"review completed","findings":[],"overall_severity":"none","resolved_fingerprints":[]}' > "$out"
+printf '%s\n' '{"type":"thread.started","thread_id":"native-thread"}' '{"type":"turn.completed"}'
 `
 			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("OCR_BIN", bin)
-			t.Setenv("OCR_CONFIG_TEST_LOG", log)
+			cc := filepath.Join(dir, "cc-switch")
+			if err := os.WriteFile(cc, []byte("#!/bin/sh\necho 'ID: default'\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("CODEX_BIN", bin)
+			t.Setenv("NATIVE_CONFIG_TEST_LOG", log)
 			cfg := &config.Config{CodexAuthMode: config.AuthModeCCSwitch, CodexBaseURL: tc.consoleURL, CodexAPIKey: "test-settings-key", Model: "test-model", CCSwitchConfigDir: dir, CodexHome: dir, Timeout: time.Minute}
 			reviewers := buildReviewers(cfg)
 			if len(reviewers) != 1 {
@@ -65,9 +75,10 @@ printf '%s\n' '{"status":"success","message":"review completed","comments":[],"m
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := tc.wantURL + "\ntest-settings-key\ntest-model"
-			if strings.TrimSpace(string(raw)) != want {
-				t.Fatalf("child configuration = %q, want %q", raw, want)
+			for _, want := range []string{tc.wantURL, "test-settings-key", "test-model", "exec", "--output-schema"} {
+				if !strings.Contains(string(raw), want) {
+					t.Fatalf("child configuration missing %q: %s", want, raw)
+				}
 			}
 		})
 	}

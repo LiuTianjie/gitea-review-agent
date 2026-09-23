@@ -95,6 +95,9 @@ func New(opts Options) *Runner {
 func (r *Runner) Name() string { return r.name }
 
 func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.ReviewResult, error) {
+	if strings.HasPrefix(in.SessionID, "ocr:") {
+		in.SessionID = ""
+	}
 	if in.Worktree == "" {
 		return nil, fmt.Errorf("%s review: empty worktree", r.Name())
 	}
@@ -151,7 +154,10 @@ func (r *Runner) Ask(ctx context.Context, sessionID, worktree, question string) 
 	if r.model != "" {
 		args = append(args, "--model", r.model)
 	}
-	args = append(args, "--resume", sessionID, buildAskPrompt(question))
+	if !strings.HasPrefix(sessionID, "ocr:") {
+		args = append(args, "--resume", sessionID)
+	}
+	args = append(args, buildAskPrompt(question))
 	out, err := r.runWithProvider(ctx, worktree, r.bin, args, "")
 	if err != nil {
 		return "", err

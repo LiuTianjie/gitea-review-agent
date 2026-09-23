@@ -89,38 +89,14 @@ existing alert action
 
 ## Reviewer backends
 
-OpenCodeReview is the default PR reviewer. It keeps the existing Codex model,
-Base URL, API key, cc-switch, queue, Gitea, session, and comment configuration,
-but replaces the single long Codex review with bounded file selection, related
-file grouping, isolated subtasks, and explicit coverage reporting. Claude Code
-and MiniMax-compatible reviewers are optional and keep their own reviewer
-identity, sessions, logs, and PR comments. The legacy Codex runner remains
-available for `/review` conversational answers and alert analysis.
+Codex CLI is the default PR reviewer. Claude Code and MiniMax-compatible
+reviewers use the Claude Code CLI. Reviews keep the existing model, endpoint,
+API key, cc-switch, timeout, queue, and Gitea configuration.
 
-Each PR review starts a fresh OCR session. Previous session IDs are metadata,
-not resume handles: OCR resume requires identical input and cannot follow PR
-updates. Persisted findings and discussion remain available as review context.
-Only issues confirmed by the current OCR run are published and counted toward
-its blocking verdict. Unverified historical findings remain stored, with a
-pending count in the summary, but are not copied into new review comments.
-A previous issue can be closed when its path was fully reviewed and the issue
-was not reported again, even if other files failed. Failed, waived, unselected,
-or context-excerpted history is not automatically marked fixed. Literal repeat
-comments on the same location are collapsed; the review instructions also
-require one report per root cause and evidence from current code/call paths.
-
-Review background files stay within OpenCodeReview's 8,000-character limit.
-When context is large, repository documents are passed as file references and
-the reviewer uses its own diff inventory. If discussion/history still needs
-excerpts, the report says so and historical findings are not automatically
-closed. The default aggregate review budget is 4,000,000 input + output tokens across
-all model calls, with a 100,000-token per-group prompt ceiling. Repeated context
-and cached input still consume the aggregate token budget; this is not a billing
-estimate. In-flight calls can exceed the aggregate limit before the next check.
-Partial reviews list failed files and their failure categories (for example,
-`budget`). A failed manifest with no usable comments, or failures with no completed or
-reused coverage and no usable comments, fails the job instead of publishing a clean
-zero-finding review.
+Follow-up pushes resume native reviewer sessions. Historical OpenCodeReview
+session IDs cannot be resumed by these CLIs: the first review after switching
+starts a new native session while retaining stored findings as review context.
+OpenCodeReview is no longer invoked or installed in the production image.
 
 Codex authentication defaults to `ccswitch`. The `/admin` console is the primary
 configuration surface: set the Codex Base URL, API Key, model, and reasoning

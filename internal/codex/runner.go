@@ -266,6 +266,9 @@ func (r *Runner) appendModelConfig(args []string) []string {
 // Review runs a structured review (new when in.SessionID is empty, otherwise a
 // resume of that thread) and returns findings plus the codex session id.
 func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.ReviewResult, error) {
+	if strings.HasPrefix(in.SessionID, "ocr:") {
+		in.SessionID = ""
+	}
 	if in.Worktree == "" {
 		return nil, fmt.Errorf("codex review: empty worktree")
 	}
@@ -329,6 +332,9 @@ func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.Review
 
 // Ask resumes a session with a free-form question and returns the agent's text.
 func (r *Runner) Ask(ctx context.Context, sessionID, worktree, question string) (string, error) {
+	if strings.HasPrefix(sessionID, "ocr:") {
+		return r.GenerateText(ctx, worktree, buildAskPrompt(question))
+	}
 	if sessionID == "" {
 		return "", fmt.Errorf("codex ask: empty session id")
 	}

@@ -4,6 +4,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -86,9 +87,14 @@ func (q *Queue) Notify() {
 func (q *Queue) CancelInFlight(pr model.PRRef) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if entry, ok := q.cancels[pr.Key()]; ok {
+	if entry, ok := q.cancels[reviewKey(pr)]; ok {
 		entry.cancel()
 	}
+}
+
+// PRRef.Key identifies the repository mirror, not an individual pull request.
+func reviewKey(pr model.PRRef) string {
+	return fmt.Sprintf("%s#%d", pr.Key(), pr.Number)
 }
 
 // CancelJob cancels a specific running job and reports whether it was found.
@@ -155,7 +161,7 @@ func (q *Queue) worker(ctx context.Context, id int) {
 }
 
 func (q *Queue) run(parent context.Context, job *model.Job) {
-	key := job.PR.Key()
+	key := reviewKey(job.PR)
 
 	// Serialize per PR (deterministic worktree path can't be shared).
 	lock := q.keyLock(key)
@@ -203,7 +209,7 @@ func (q *Queue) run(parent context.Context, job *model.Job) {
 			}
 		}
 		finish.Error = err.Error()
-		q.logf("job %d (%s#%d) %s: %v", job.ID, key, job.PR.Number, finish.Status, err)
+		q.logf("job %d (%s) %s: %v", job.ID, key, finish.Status, err)
 	}
 	updated, ferr := q.store.FinishRunningJobDetailed(context.Background(), job.ID, finish)
 	if ferr != nil {

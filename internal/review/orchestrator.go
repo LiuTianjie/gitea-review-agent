@@ -574,10 +574,8 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 	}
 
 	in := model.CodexInput{Worktree: worktree, BaseRef: ev.BaseRef}
-	// OpenCodeReview intentionally starts bounded sub-reviews instead of
-	// resuming the legacy Codex transcript. Pass the persisted findings
-	// explicitly so the adapter can mark issues that disappeared from a
-	// complete re-review as resolved.
+	// Persisted findings remain context when switching reviewer engines, even
+	// when the previous engine's session cannot be resumed by the native CLI.
 	in.PriorFindings = priorOpen
 	if isUpdate && sessionID != "" {
 		in.SessionID = sessionID

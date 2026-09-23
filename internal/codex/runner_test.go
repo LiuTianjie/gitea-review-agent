@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,6 +145,39 @@ VALUES (?, 'codex', 'Relay', ?, 1);
 `, id, `{"base_url":"`+baseURL+`"}`)
 	if err != nil {
 		t.Fatalf("seed cc-switch db: %v", err)
+	}
+}
+
+func TestRunnerMigratesOCRSession(t *testing.T) {
+	for _, ask := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ask=%t", ask), func(t *testing.T) {
+			logPath := filepath.Join(t.TempDir(), "stub.log")
+			writeStub(t, logPath)
+			r := New(Options{CodexHome: t.TempDir()})
+			if ask {
+				if _, err := r.Ask(context.Background(), "ocr:old-session", t.TempDir(), "Check the current diff"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				res, err := r.Review(context.Background(), model.CodexInput{Worktree: t.TempDir(), BaseRef: "main", SessionID: "ocr:old-session", Note: "historical finding context"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.SessionID != "stub-thread-xyz" {
+					t.Fatalf("session = %q", res.SessionID)
+				}
+			}
+			raw, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "ocr:old-session") || strings.Contains(string(raw), "=resume") {
+				t.Fatalf("resumed incompatible session: %s", raw)
+			}
+			if !ask && !strings.Contains(string(raw), "historical finding context") {
+				t.Fatal("lost findings context")
+			}
+		})
 	}
 }
 
