@@ -150,13 +150,13 @@ tracked separately from Codex and Claude Code.
 
 The live service is Luma application `codex-gitea` at
 `https://codex-bot.itool.tech`. Production updates are a local Docker/Buildx
-build that Luma uploads to the Builder Registry and rolls out in the same
+build that Luma uploads to the configured ACR registry and rolls out in the same
 command. Do not publish GHCR `:latest` and then `luma deploy` that mutable tag.
 
-From the commit you want live, on a machine that can reach the Builder Registry:
+From the commit you want live, on a machine that can reach the configured ACR registry:
 
 ```bash
-luma build local . --platform linux/amd64 --timeout 3000
+bash scripts/deploy-luma.sh
 ```
 
 `--platform linux/amd64` matches the pinned `lab` node. `luma.yaml` is
@@ -462,3 +462,11 @@ npm run build
 
 Module layout: `internal/{webhook,queue,review,gitcache,codex,gitea,store,config,console}`,
 wired in `cmd/codex-gitea/main.go`. Interfaces live in `internal/model/types.go`.
+
+The local build reads `build.localRegistryHost` and
+`build.registryNamespace` from the active Control context (ACR in this cluster).
+Do not hardcode the old `:5000` registry or use a separate Docker push.
+Keep the project identity and application name so existing scoped secrets and
+storage continue to apply. Use Luma CLI 0.2.79 or newer; inspect workflow changes
+before explicitly passing `--accept-workflow-change` for a migration.
+Committing this change does not rebuild or redeploy the running application.
