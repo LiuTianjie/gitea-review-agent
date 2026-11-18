@@ -7,7 +7,7 @@
 - Deploy with Luma local build, not GHCR `:latest` + `luma deploy`:
 
   ```bash
-  luma build local . --platform linux/amd64 --timeout 3000
+  bash scripts/deploy-luma.sh
   ```
 
 - `--platform linux/amd64` is required because the live service is pinned to
