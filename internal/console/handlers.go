@@ -42,6 +42,7 @@ type ConfigProvider func() *config.Config
 type SettingsApplyFunc func(context.Context, map[string]string) error
 
 type SkillGeneratorFunc func(context.Context, model.SkillGenerationInput) (string, error)
+type JobCancelFunc func(int64) bool
 
 type ChatProbeInput struct {
 	Reviewer        string `json:"reviewer"`
@@ -85,6 +86,7 @@ type Console struct {
 	analysisStore   model.AnalysisStore
 	analysisControl AnalysisControl
 	analysisTests   AnalysisTestFuncs
+	cancelJob       JobCancelFunc
 	skillTasksMu    sync.Mutex
 	skillTasks      map[string]*skillGenerationTask
 }
@@ -114,6 +116,8 @@ func New(store model.Store, cfg *config.Config, codexHome string, statusArgs ...
 			c.analysisStore = v.Store
 			c.analysisControl = v.Control
 			c.analysisTests = v.Tests
+		case JobCancelFunc:
+			c.cancelJob = v
 		}
 	}
 	return c
@@ -1077,13 +1081,31 @@ func (c *Console) handleJobCancel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job, err := c.store.CancelPendingJob(ctx, id)
+	if err != nil && errors.Is(err, model.ErrJobNotPending) {
+		current, getErr := c.store.GetJob(ctx, id)
+		if getErr != nil {
+			if errors.Is(getErr, sql.ErrNoRows) {
+				writeError(w, http.StatusNotFound, "job not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, getErr.Error())
+			return
+		}
+		if current.Status == model.JobRunning {
+			if c.cancelJob == nil || !c.cancelJob(id) {
+				writeError(w, http.StatusConflict, "running job is not cancellable")
+				return
+			}
+			job, err = c.store.CancelRunningJob(ctx, id)
+		}
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "job not found")
 			return
 		}
-		if errors.Is(err, model.ErrJobNotPending) {
-			writeError(w, http.StatusConflict, "job is not pending")
+		if errors.Is(err, model.ErrJobNotPending) || errors.Is(err, model.ErrJobNotRunning) {
+			writeError(w, http.StatusConflict, "job is no longer cancelable")
 			return
 		}
 		writeError(w, http.StatusInternalServerError, err.Error())

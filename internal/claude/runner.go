@@ -95,6 +95,9 @@ func New(opts Options) *Runner {
 func (r *Runner) Name() string { return r.name }
 
 func (r *Runner) Review(ctx context.Context, in model.CodexInput) (*model.ReviewResult, error) {
+	if strings.HasPrefix(in.SessionID, "ocr:") {
+		in.SessionID = ""
+	}
 	if in.Worktree == "" {
 		return nil, fmt.Errorf("%s review: empty worktree", r.Name())
 	}
@@ -151,7 +154,10 @@ func (r *Runner) Ask(ctx context.Context, sessionID, worktree, question string) 
 	if r.model != "" {
 		args = append(args, "--model", r.model)
 	}
-	args = append(args, "--resume", sessionID, buildAskPrompt(question))
+	if !strings.HasPrefix(sessionID, "ocr:") {
+		args = append(args, "--resume", sessionID)
+	}
+	args = append(args, buildAskPrompt(question))
 	out, err := r.runWithProvider(ctx, worktree, r.bin, args, "")
 	if err != nil {
 		return "", err
@@ -604,6 +610,7 @@ Hard rules:
 - Do not call the StructuredOutput tool, and do not return the final JSON, until summary, every finding title, and every finding body have been translated to Simplified Chinese.
 - The summary must start by naming the concrete problem areas a developer should fix; do not leave the actionable problem list only in inline findings.
 - For every finding include path, line, side, severity, title, body, and a tags array with zero to six short free-form tags.
+- Include prior_fingerprint in each finding. Copy the supplied open finding's exact fingerprint for the same confirmed failure and fix, including when its line or wording changes. Use an empty string for a new issue. On re-review, summarize what changed.
 - Include resolved_fingerprints for prior findings that are clearly fixed.
 
 Return ONLY JSON conforming to the provided schema.`, verb, baseRef, baseRef, baseRef, baseRef)

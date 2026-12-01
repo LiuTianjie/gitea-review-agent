@@ -185,6 +185,7 @@ func main() {
 		return buildStatusFns(configSnapshot())
 	}
 	cons := console.New(st, cfg, cfg.CodexHome,
+		console.JobCancelFunc(q.CancelJob),
 		console.ConfigProvider(configSnapshot),
 		console.StatusProvider(statusProvider),
 		console.SettingsApplyFunc(applySettings),

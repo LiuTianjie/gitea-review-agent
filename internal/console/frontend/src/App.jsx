@@ -537,7 +537,7 @@ function JobLogsDrawer({ open, job, loading, onClose, onRerun, onCancel }) {
             </div>
 
             <div className="log-drawer-actions">
-              {job.status === 'pending' ? <IconButton icon={XCircle} className="danger" onClick={() => onCancel(job.id)}>取消</IconButton> : null}
+              {['pending', 'running'].includes(job.status) ? <IconButton icon={XCircle} className="danger" onClick={() => onCancel(job.id)}>{job.status === 'running' ? '停止运行' : '取消'}</IconButton> : null}
               <IconButton icon={RotateCcw} onClick={() => onRerun(job.id)}>重新运行</IconButton>
             </div>
             <dl className="log-meta">

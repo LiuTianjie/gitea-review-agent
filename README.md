@@ -89,8 +89,14 @@ existing alert action
 
 ## Reviewer backends
 
-Codex is the default reviewer. Claude Code and MiniMax-compatible reviewers are
-optional and keep their own reviewer identity, sessions, logs, and PR comments.
+Codex CLI is the default PR reviewer. Claude Code and MiniMax-compatible
+reviewers use the Claude Code CLI. Reviews keep the existing model, endpoint,
+API key, cc-switch, timeout, queue, and Gitea configuration.
+
+Follow-up pushes resume native reviewer sessions. Historical OpenCodeReview
+session IDs cannot be resumed by these CLIs: the first review after switching
+starts a new native session while retaining stored findings as review context.
+OpenCodeReview is no longer invoked or installed in the production image.
 
 Codex authentication defaults to `ccswitch`. The `/admin` console is the primary
 configuration surface: set the Codex Base URL, API Key, model, and reasoning

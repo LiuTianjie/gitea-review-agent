@@ -59,6 +59,32 @@ JSON
 	return script
 }
 
+func TestRunnerMigratesOCRSession(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "claude.log")
+	bin := writeClaudeStub(t, logPath)
+	r := New(Options{Bin: bin, ClaudeHome: t.TempDir()})
+	res, err := r.Review(context.Background(), model.CodexInput{Worktree: t.TempDir(), BaseRef: "main", SessionID: "ocr:old-session", Note: "historical finding context"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SessionID != "claude-session-1" {
+		t.Fatalf("session = %q", res.SessionID)
+	}
+	if _, err := r.Ask(context.Background(), "ocr:old-session", t.TempDir(), "Check the diff"); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "ocr:old-session") || strings.Contains(string(raw), "--resume") {
+		t.Fatalf("resumed incompatible session: %s", raw)
+	}
+	if !strings.Contains(string(raw), "historical finding context") {
+		t.Fatal("lost findings context")
+	}
+}
+
 func TestRunnerReview(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "claude.log")
 	bin := writeClaudeStub(t, logPath)

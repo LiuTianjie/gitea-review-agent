@@ -133,6 +133,9 @@ func (s *fakeStore) FinishReviewRun(context.Context, int64, model.ReviewRunStatu
 }
 
 func (s *fakeStore) SaveFindings(_ context.Context, pullID int64, _ string, fs []model.Finding, _ model.FindingSaveOptions) error {
+	if len(fs) == 0 {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.findings[pullID] = fs
@@ -176,6 +179,7 @@ func (s *fakeStore) FinishRunningJobDetailed(context.Context, int64, model.JobFi
 }
 func (s *fakeStore) RerunJob(context.Context, int64) (*model.Job, error)         { return nil, nil }
 func (s *fakeStore) CancelPendingJob(context.Context, int64) (*model.Job, error) { return nil, nil }
+func (s *fakeStore) CancelRunningJob(context.Context, int64) (*model.Job, error) { return nil, nil }
 func (s *fakeStore) RecoverRunning(context.Context) error                        { return nil }
 func (s *fakeStore) AppendJobLog(context.Context, int64, string, string) error   { return nil }
 func (s *fakeStore) ListJobs(context.Context, int, int) ([]model.JobView, error) { return nil, nil }
@@ -698,7 +702,7 @@ func TestReview_Synchronized_ResumesAndDismisses(t *testing.T) {
 	}
 }
 
-func TestReview_Synchronized_CarriesForwardPriorOpenFindings(t *testing.T) {
+func TestReview_Synchronized_KeepsPriorBlockerWithoutPostingItAgain(t *testing.T) {
 	st := newFakeStore()
 	pr := model.PRRef{Owner: "alice", Repo: "repo", Number: 7}
 	st.pulls["alice__repo"] = &model.PullState{
@@ -727,11 +731,11 @@ func TestReview_Synchronized_CarriesForwardPriorOpenFindings(t *testing.T) {
 	if gt.lastEvent != model.ReviewEventRequestChanges {
 		t.Fatalf("event = %s, want REQUEST_CHANGES because prior high finding was carried", gt.lastEvent)
 	}
-	if len(gt.lastComments) != 1 || gt.lastComments[0].NewPosition != 19 {
-		t.Fatalf("carried finding not posted inline: %+v", gt.lastComments)
+	if len(gt.lastComments) != 0 || strings.Contains(gt.lastBody, prior.Title) {
+		t.Fatalf("previous discussion was reposted: %+v %s", gt.lastComments, gt.lastBody)
 	}
-	if got := st.findings[1]; len(got) != 1 || got[0].Title != prior.Title {
-		t.Fatalf("carried finding not persisted: %+v", got)
+	if got := st.storedFindings[1]; len(got) != 1 || got[0].Status != "open" || got[0].FirstSeenSHA != "old999" {
+		t.Fatalf("existing finding lost: %+v", got)
 	}
 }
 

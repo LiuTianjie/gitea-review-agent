@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -68,6 +69,7 @@ const (
 )
 
 var ErrJobNotPending = errors.New("job is not pending")
+var ErrJobNotRunning = errors.New("job is not running")
 
 // ErrorType classifies failed work so the console can distinguish retryable
 // provider/network problems from configuration or auth issues.
@@ -176,16 +178,24 @@ type Finding struct {
 	Title    string   `json:"title"`
 	Body     string   `json:"body"`
 	Tags     []string `json:"tags,omitempty"`
+
+	// PriorFingerprint is the reviewer's reference to the same open issue.
+	PriorFingerprint string `json:"prior_fingerprint,omitempty"`
+	// MatchedFingerprint is assigned only after matching persisted PR history.
+	MatchedFingerprint string `json:"-"`
 }
 
-// Fingerprint is a stable hash key for dedup across re-reviews.
-// Computed by the store layer; defined here so producers agree on inputs.
+// FingerprintInput identifies the first observation, including its location so
+// independent issues with the same title in different functions stay distinct.
 func (f Finding) FingerprintInput() string {
-	return f.Path + "|" + f.Title + "|" + string(f.Severity)
+	return f.Path + "|" + string(f.Side) + "|" + strconv.Itoa(f.Line) + "|" + f.Title + "|" + f.Body
 }
 
-// Fingerprint is a stable sha256 key for deduplicating findings across runs.
+// Fingerprint keeps the original identity when later reviews edit the finding.
 func (f Finding) Fingerprint() string {
+	if f.MatchedFingerprint != "" {
+		return f.MatchedFingerprint
+	}
 	sum := sha256.Sum256([]byte(f.FingerprintInput()))
 	return hex.EncodeToString(sum[:])
 }
@@ -196,6 +206,11 @@ type ReviewResult struct {
 	OverallSeverity      Severity  `json:"overall_severity"`
 	Findings             []Finding `json:"findings"`
 	ResolvedFingerprints []string  `json:"resolved_fingerprints"`
+
+	// CurrentFindingsOnly is set by adapters that independently review the current
+	// input. Unverified historical findings must not be republished or block it.
+	// It is trusted adapter metadata, never an LLM-controlled JSON field.
+	CurrentFindingsOnly bool `json:"-"`
 
 	// SessionID is the codex thread_id (from thread.started), filled by the runner.
 	SessionID string `json:"-"`
@@ -629,6 +644,7 @@ type Store interface {
 	FinishRunningJobDetailed(ctx context.Context, id int64, finish JobFinish) (bool, error)
 	RerunJob(ctx context.Context, id int64) (*Job, error)
 	CancelPendingJob(ctx context.Context, id int64) (*Job, error)
+	CancelRunningJob(ctx context.Context, id int64) (*Job, error)
 	RecoverRunning(ctx context.Context) error // running -> pending on boot
 	AppendJobLog(ctx context.Context, jobID int64, stage, message string) error
 	ListJobs(ctx context.Context, limit, offset int) ([]JobView, error)
@@ -690,6 +706,10 @@ type CodexInput struct {
 	BaseRef   string
 	SessionID string // empty = new review; set = resume an existing thread
 	Note      string // optional extra context (e.g. "head moved A->B, note what's fixed")
+	// PriorFindings is supplied to review engines that do not share the legacy
+	// Codex session format. It lets them report which persisted findings are no
+	// longer present after a fresh, bounded review.
+	PriorFindings []StoredFinding
 }
 
 // Reviewer invokes a code-review agent in headless mode.

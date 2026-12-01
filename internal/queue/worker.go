@@ -4,6 +4,7 @@ package queue
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -28,9 +29,10 @@ type Queue struct {
 
 	wake chan struct{}
 
-	mu       sync.Mutex
-	keyLocks map[string]*sync.Mutex // per-PR serialization
-	cancels  map[string]*cancelEntry
+	mu          sync.Mutex
+	keyLocks    map[string]*sync.Mutex // per-PR serialization
+	cancels     map[string]*cancelEntry
+	cancelsByID map[int64]*cancelEntry
 }
 
 // cancelEntry wraps a cancel func so in-flight runs can be identified by
@@ -54,6 +56,7 @@ func New(store model.Store, proc Processor, workers int, logger *log.Logger) *Qu
 		wake:        make(chan struct{}, 1),
 		keyLocks:    map[string]*sync.Mutex{},
 		cancels:     map[string]*cancelEntry{},
+		cancelsByID: map[int64]*cancelEntry{},
 	}
 }
 
@@ -84,9 +87,25 @@ func (q *Queue) Notify() {
 func (q *Queue) CancelInFlight(pr model.PRRef) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if entry, ok := q.cancels[pr.Key()]; ok {
+	if entry, ok := q.cancels[reviewKey(pr)]; ok {
 		entry.cancel()
 	}
+}
+
+// PRRef.Key identifies the repository mirror, not an individual pull request.
+func reviewKey(pr model.PRRef) string {
+	return fmt.Sprintf("%s#%d", pr.Key(), pr.Number)
+}
+
+// CancelJob cancels a specific running job and reports whether it was found.
+func (q *Queue) CancelJob(id int64) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	entry, ok := q.cancelsByID[id]
+	if ok {
+		entry.cancel()
+	}
+	return ok
 }
 
 func (q *Queue) keyLock(key string) *sync.Mutex {
@@ -142,7 +161,7 @@ func (q *Queue) worker(ctx context.Context, id int) {
 }
 
 func (q *Queue) run(parent context.Context, job *model.Job) {
-	key := job.PR.Key()
+	key := reviewKey(job.PR)
 
 	// Serialize per PR (deterministic worktree path can't be shared).
 	lock := q.keyLock(key)
@@ -156,11 +175,15 @@ func (q *Queue) run(parent context.Context, job *model.Job) {
 	entry := &cancelEntry{cancel: cancel}
 	q.mu.Lock()
 	q.cancels[key] = entry
+	q.cancelsByID[job.ID] = entry
 	q.mu.Unlock()
 	defer func() {
 		q.mu.Lock()
 		if q.cancels[key] == entry {
 			delete(q.cancels, key)
+		}
+		if q.cancelsByID[job.ID] == entry {
+			delete(q.cancelsByID, job.ID)
 		}
 		q.mu.Unlock()
 		cancel()
@@ -186,7 +209,7 @@ func (q *Queue) run(parent context.Context, job *model.Job) {
 			}
 		}
 		finish.Error = err.Error()
-		q.logf("job %d (%s#%d) %s: %v", job.ID, key, job.PR.Number, finish.Status, err)
+		q.logf("job %d (%s) %s: %v", job.ID, key, finish.Status, err)
 	}
 	updated, ferr := q.store.FinishRunningJobDetailed(context.Background(), job.ID, finish)
 	if ferr != nil {
