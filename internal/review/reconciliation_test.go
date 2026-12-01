@@ -13,6 +13,58 @@ import (
 	"github.com/turning4th/codex-gitea/internal/store"
 )
 
+func TestIncrementalReviewsReuseDiscussionsAndKeepIndependentIssues(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "review.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	gt := &fakeGitea{diff: diffWith("imports.go", 19, 45)}
+	reviewer := &fakeCodex{}
+	o := &Orchestrator{Store: st, Cache: &fakeCache{worktree: t.TempDir()}, Reviewers: []model.Reviewer{reviewer}, Gitea: gt}
+	run := func(head string, result model.ReviewResult) {
+		t.Helper()
+		reviewer.result = &result
+		if err := o.Process(ctx, prEvent("synchronized", head)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := model.Finding{Path: "imports.go", Line: 19, Side: model.SideNew, Severity: model.SeverityMedium,
+		Title: "回收快照会保留历史版本", Body: "回收只删除当前对象，历史版本仍然保存在桶中。"}
+	run("first", model.ReviewResult{Findings: []model.Finding{first, first}})
+	if len(gt.lastComments) != 1 {
+		t.Fatalf("first discussion posted %d times", len(gt.lastComments))
+	}
+	pull, err := st.GetPull(ctx, prEvent("", "").PR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := st.ListFindings(ctx, pull.ID)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("initial history: %+v, %v", history, err)
+	}
+	key := history[0].Fingerprint
+	reworded := first
+	reworded.Line, reworded.Title, reworded.Severity = 45, "只删当前对象会留下旧的截图", model.SeverityHigh
+	reworded.PriorFingerprint = key
+	independent := model.Finding{Path: first.Path, Line: 45, Side: first.Side, Severity: model.SeverityLow,
+		Title: "回收失败时重试计数未递增", Body: "失败事务回滚计数，会导致重试无法终止。", PriorFingerprint: "codex:unknown"}
+	run("second", model.ReviewResult{Findings: []model.Finding{reworded, independent}, ResolvedFingerprints: []string{key}})
+	if len(gt.lastComments) != 1 || !strings.Contains(gt.lastComments[0].Body, independent.Title) || strings.Contains(gt.lastBody, reworded.Title) || gt.lastEvent != model.ReviewEventRequestChanges {
+		t.Fatalf("wrong update: %s %+v %s", gt.lastEvent, gt.lastComments, gt.lastBody)
+	}
+	history, err = st.ListFindings(ctx, pull.ID)
+	if err != nil || len(history) != 2 || history[0].Fingerprint != key || history[0].Title != reworded.Title || history[0].Status != "open" || history[0].FirstSeenSHA != "first" || history[0].LastSeenSHA != "second" {
+		t.Fatalf("lost original identity: %+v, %v", history, err)
+	}
+	reviewer.name = "claude"
+	run("second", model.ReviewResult{Findings: []model.Finding{reworded}, ResolvedFingerprints: []string{key}})
+	if len(gt.lastComments) != 0 || gt.lastEvent != model.ReviewEventRequestChanges {
+		t.Fatalf("second reviewer repeated a discussion or lost its own verdict: %+v %s", gt.lastComments, gt.lastEvent)
+	}
+}
+
 // Real adapter + SQLite + orchestrator; only OCR's executable and Gitea are
 // substituted. Reproduce one PR's initial report, partial update and recovery.
 func TestOCRPRUpdatesDoNotRepublishUnverifiedHistory(t *testing.T) {

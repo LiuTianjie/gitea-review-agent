@@ -563,7 +563,7 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 		prevHead = state.HeadSHA
 		prevReviewID = state.LastReviewID
 	}
-	priorOpen, err := o.openFindings(ctx, pullID, agent)
+	priorOpen, err := o.openFindings(ctx, pullID)
 	if err != nil {
 		return err
 	}
@@ -576,7 +576,11 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 	in := model.CodexInput{Worktree: worktree, BaseRef: ev.BaseRef}
 	// Persisted findings remain context when switching reviewer engines, even
 	// when the previous engine's session cannot be resumed by the native CLI.
-	in.PriorFindings = priorOpen
+	for _, old := range priorOpen {
+		if normalizeAgentName(old.Agent) == normalizeAgentName(agent) {
+			in.PriorFindings = append(in.PriorFindings, old)
+		}
+	}
 	if isUpdate && sessionID != "" {
 		in.SessionID = sessionID
 		in.Note = fmt.Sprintf("PR head 已从 %s 更新到 %s。请基于 %s 重新审查当前 diff，并在摘要中说明之前报告的问题哪些已经修复。", shortSHA(prevHead), shortSHA(ev.HeadSHA), ev.BaseRef)
@@ -594,19 +598,17 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 		}
 		return fmt.Errorf("%s review: %w", agent, err)
 	}
-	reconcilePublishedFindings(result, priorOpen, agent)
-	result.OverallSeverity = highestSeverity(result.Findings, result.OverallSeverity)
+	newFindings := reconcilePublishedFindings(result, priorOpen, agent)
 	o.jobLog(ctx, jobID, agent, fmt.Sprintf("review finished: %d findings, session=%s", len(result.Findings), result.SessionID))
 
-	comments, unmapped, mapped := mapFindings(diff, result.Findings, agent)
-	if isUpdate && prevReviewID != 0 {
-		o.jobLog(ctx, jobID, "gitea", fmt.Sprintf("dismissing previous %s review", agent))
-		if err := o.Gitea.DismissReview(ctx, pr, prevReviewID, "新提交触发了重新审查，此前审查已被替代。"); err != nil {
-			o.logf("dismiss prior %s review %d: %v", agent, prevReviewID, err)
+	comments, unmapped, mapped := mapFindings(diff, newFindings, agent)
+	for _, old := range priorOpen {
+		if old.MappedInline {
+			mapped[storedFingerprint(old)] = true
 		}
 	}
 
-	body := buildSummary(agent, result, unmapped)
+	body := buildSummary(agent, result, newFindings, unmapped)
 	event := model.ReviewEventComment
 	if result.OverallSeverity.Blocking() || anyBlocking(result.Findings) {
 		event = model.ReviewEventRequestChanges
@@ -635,6 +637,11 @@ func (o *Orchestrator) runReviewer(ctx context.Context, jobID int64, ev *model.W
 		return fmt.Errorf("%s post review: %w", agent, err)
 	}
 	o.jobLog(ctx, jobID, "gitea", fmt.Sprintf("%s review posted: id=%d", agent, reviewID))
+	if isUpdate && prevReviewID != 0 && prevReviewID != reviewID {
+		if err := o.Gitea.DismissReview(ctx, pr, prevReviewID, "新提交触发了重新审查，此前审查已被替代。"); err != nil {
+			o.logf("dismiss prior %s review %d: %v", agent, prevReviewID, err)
+		}
+	}
 
 	st := &model.PullReviewerState{
 		PR: pr, Agent: agent, SessionID: result.SessionID, HeadSHA: ev.HeadSHA,
@@ -855,14 +862,14 @@ func (o *Orchestrator) repoAllowlist() []string {
 
 // ---------- helpers ----------
 
-func (o *Orchestrator) openFindings(ctx context.Context, pullID int64, agent string) ([]model.StoredFinding, error) {
+func (o *Orchestrator) openFindings(ctx context.Context, pullID int64) ([]model.StoredFinding, error) {
 	stored, err := o.Store.ListFindings(ctx, pullID)
 	if err != nil {
 		return nil, fmt.Errorf("list prior findings: %w", err)
 	}
 	open := make([]model.StoredFinding, 0, len(stored))
 	for _, sf := range stored {
-		if (sf.Status == "" || sf.Status == "open") && normalizeAgentName(sf.Agent) == normalizeAgentName(agent) {
+		if sf.Status == "" || sf.Status == "open" {
 			open = append(open, sf)
 		}
 	}
@@ -886,7 +893,7 @@ func appendPriorFindingsNote(note string, prior []model.StoredFinding) string {
 	items := make([]priorFindingNote, 0, len(prior))
 	for _, sf := range prior {
 		items = append(items, priorFindingNote{
-			Fingerprint:  sf.Fingerprint,
+			Fingerprint:  storedFingerprint(sf),
 			Path:         sf.Path,
 			Line:         sf.Line,
 			Side:         sf.Side,
@@ -908,40 +915,8 @@ func appendPriorFindingsNote(note string, prior []model.StoredFinding) string {
 	out.WriteString("以下是此前仍处于 open 状态的问题，请逐条复核：\n")
 	out.Write(b)
 	out.WriteString("\n\n历史问题只是待核实线索，不是当前缺陷的证据。只有基于当前提交的源码、调用链和实际触发条件重新确认仍存在的问题，才能放入 findings；已经修复或无法核实的问题不得照抄为缺陷。确认已修复时，将对应 fingerprint 放入 resolved_fingerprints；无法核实时不要声明已修复。相同根因只报告一次，不要把同一修复涉及的函数、调用点和生成文件重复计数。")
+	out.WriteString("\n同一个触发条件、失败结果和修复即使换了标题、行号或严重程度，也请在 prior_fingerprint 填原记录的 fingerprint；多个历史写法指向同一根因时选一个。新问题填空字符串。同一行可能有多个独立问题。复审总结只写本轮变化。")
 	return out.String()
-}
-
-func carryForwardFindings(current []model.Finding, prior []model.StoredFinding, resolved []string, agent string) []model.Finding {
-	if len(prior) == 0 {
-		return current
-	}
-	resolvedSet := fingerprintSet(resolved, agent)
-	seen := make(map[string]bool, len(current))
-	out := make([]model.Finding, 0, len(current)+len(prior))
-	for _, f := range current {
-		fp := effectiveFindingFingerprint(agent, f.Fingerprint())
-		seen[fp] = true
-		out = append(out, f)
-	}
-	for _, sf := range prior {
-		fp := strings.TrimSpace(sf.Fingerprint)
-		if fp == "" {
-			fp = effectiveFindingFingerprint(agent, sf.Finding.Fingerprint())
-		}
-		if resolvedSet[fp] || seen[fp] {
-			continue
-		}
-		f := sf.Finding
-		if strings.TrimSpace(f.Title) == "" {
-			f.Title = "Previously reported issue"
-		}
-		if strings.TrimSpace(f.Body) == "" {
-			f.Body = "This finding was reported in an earlier review and was not explicitly marked fixed in this run."
-		}
-		out = append(out, f)
-		seen[fp] = true
-	}
-	return out
 }
 
 func highestSeverity(fs []model.Finding, _ model.Severity) model.Severity {
@@ -1077,15 +1052,17 @@ func formatFinding(f model.Finding) string {
 	return fmt.Sprintf("**[%s] %s**\n\n%s", severityLabel(f.Severity), f.Title, f.Body)
 }
 
-func buildSummary(agent string, r *model.ReviewResult, unmapped []model.Finding) string {
+func buildSummary(agent string, r *model.ReviewResult, newFindings, unmapped []model.Finding) string {
 	var b strings.Builder
 	b.WriteString("## ")
 	b.WriteString(reviewerDisplayName(agent))
 	b.WriteString(" 审查\n\n")
-	if r.CurrentFindingsOnly && len(r.Findings) == 0 {
+	if len(newFindings) == 0 && (len(r.Findings) > 0 || r.OverallSeverity != "none") {
+		b.WriteString("本轮没有新增问题。此前已报告的问题可在原讨论中查看。\n")
+	} else if r.CurrentFindingsOnly && len(r.Findings) == 0 {
 		b.WriteString("### 本轮确认的问题\n\n本轮未确认需要处理的问题；审查覆盖及历史复核状态见下方总结。\n")
 	} else {
-		writeFindingsOverview(&b, r.Findings)
+		writeFindingsOverview(&b, newFindings)
 	}
 	if strings.TrimSpace(r.Summary) != "" {
 		b.WriteString("\n### 总结\n\n")
@@ -1093,11 +1070,7 @@ func buildSummary(agent string, r *model.ReviewResult, unmapped []model.Finding)
 	}
 	b.WriteString(fmt.Sprintf("\n\n整体严重程度：**%s**\n", severityLabel(r.OverallSeverity)))
 	if len(unmapped) > 0 {
-		b.WriteString("\n### 无法映射到 diff 行的问题\n\n")
-		for _, f := range unmapped {
-			b.WriteString(fmt.Sprintf("- **[%s] %s** (`%s:%d`): %s\n",
-				severityLabel(f.Severity), f.Title, f.Path, f.Line, f.Body))
-		}
+		fmt.Fprintf(&b, "\n上文有 %d 条问题位于 diff 行外，仅在此处列出。\n", len(unmapped))
 	}
 	b.WriteString("\n_仅静态审查，未构建或执行代码。_")
 	return b.String()

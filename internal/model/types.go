@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -177,16 +178,24 @@ type Finding struct {
 	Title    string   `json:"title"`
 	Body     string   `json:"body"`
 	Tags     []string `json:"tags,omitempty"`
+
+	// PriorFingerprint is the reviewer's reference to the same open issue.
+	PriorFingerprint string `json:"prior_fingerprint,omitempty"`
+	// MatchedFingerprint is assigned only after matching persisted PR history.
+	MatchedFingerprint string `json:"-"`
 }
 
-// Fingerprint is a stable hash key for dedup across re-reviews.
-// Computed by the store layer; defined here so producers agree on inputs.
+// FingerprintInput identifies the first observation, including its location so
+// independent issues with the same title in different functions stay distinct.
 func (f Finding) FingerprintInput() string {
-	return f.Path + "|" + f.Title + "|" + string(f.Severity)
+	return f.Path + "|" + string(f.Side) + "|" + strconv.Itoa(f.Line) + "|" + f.Title + "|" + f.Body
 }
 
-// Fingerprint is a stable sha256 key for deduplicating findings across runs.
+// Fingerprint keeps the original identity when later reviews edit the finding.
 func (f Finding) Fingerprint() string {
+	if f.MatchedFingerprint != "" {
+		return f.MatchedFingerprint
+	}
 	sum := sha256.Sum256([]byte(f.FingerprintInput()))
 	return hex.EncodeToString(sum[:])
 }

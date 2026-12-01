@@ -58,6 +58,7 @@ For every concrete problem you find, emit a structured finding with:
 - title: a short one-line summary of the issue.
 - title must be Simplified Chinese.
 - body: a clear Simplified Chinese explanation of the problem and why it matters.
+- prior_fingerprint: copy the supplied open finding's exact fingerprint if this is the same failure and fix, even if the wording, severity or line changed. Use an empty string for a new issue.
 - tags: zero to six short free-form issue tags, such as "auth", "migration", "concurrency", "data-loss", or "error-handling"; always include this field, using an empty array when there are no tags.
 
 Also produce:
@@ -98,9 +99,9 @@ Hard rules (unchanged):
 
 Compare against your previous review:
 - If prior open findings are provided below, re-check each one against the current diff and surrounding code.
-- For prior findings that are still valid or uncertain, include them in findings again.
+- Include a prior finding only when current code confirms it. Link it with prior_fingerprint. Leave uncertain findings out of both findings and resolved_fingerprints.
 - For prior findings that are clearly fixed, do NOT include them in findings; instead include their fingerprint in resolved_fingerprints and mention in the summary that they were resolved.
-- Report any remaining or newly introduced issues as fresh structured findings (path, line, side, severity, title, body).
+- Report independent new issues with an empty prior_fingerprint. In the summary, describe what changed since the last review.
 - Include a tags array on every finding, with zero to six short free-form tags to support aggregate reporting.
 - Keep summary, finding titles, and finding bodies in Simplified Chinese, and make the summary name the concrete problem areas a developer should fix.
 - Because inline comments are generated from finding title/body, do not return until every finding title/body is Simplified Chinese.
